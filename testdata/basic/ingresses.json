@@ -1,0 +1,25 @@
+{
+ "items": [
+  {
+   "metadata": {
+    "name": "web",
+    "namespace": "apps"
+   },
+   "spec": {
+    "rules": [
+     {
+      "host": "web.example.com"
+     }
+    ],
+    "tls": [
+     {
+      "hosts": [
+       "web.example.com"
+      ],
+      "secretName": "mismatch-tls"
+     }
+    ]
+   }
+  }
+ ]
+}

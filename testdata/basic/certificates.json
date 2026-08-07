@@ -1,0 +1,82 @@
+{
+ "items": [
+  {
+   "metadata": {
+    "name": "api-cert",
+    "namespace": "payments"
+   },
+   "spec": {
+    "dnsNames": [
+     "api.example.com"
+    ],
+    "issuerRef": {
+     "kind": "ClusterIssuer",
+     "name": "sava-ca"
+    },
+    "secretName": "api-tls"
+   },
+   "status": {
+    "conditions": [
+     {
+      "message": "Certificate is up to date",
+      "reason": "Ready",
+      "status": "True",
+      "type": "Ready"
+     }
+    ]
+   }
+  },
+  {
+   "metadata": {
+    "name": "portal-cert",
+    "namespace": "apps"
+   },
+   "spec": {
+    "dnsNames": [
+     "portal.example.com"
+    ],
+    "issuerRef": {
+     "kind": "ClusterIssuer",
+     "name": "sava-ca"
+    },
+    "secretName": "mismatch-tls"
+   },
+   "status": {
+    "conditions": [
+     {
+      "message": "Certificate is up to date",
+      "reason": "Ready",
+      "status": "True",
+      "type": "Ready"
+     }
+    ]
+   }
+  },
+  {
+   "metadata": {
+    "name": "broken-cert",
+    "namespace": "apps"
+   },
+   "spec": {
+    "dnsNames": [
+     "broken.example.com"
+    ],
+    "issuerRef": {
+     "kind": "ClusterIssuer",
+     "name": "sava-ca"
+    },
+    "secretName": "does-not-exist"
+   },
+   "status": {
+    "conditions": [
+     {
+      "message": "Issuing certificate as Secret does not exist",
+      "reason": "DoesNotExist",
+      "status": "False",
+      "type": "Ready"
+     }
+    ]
+   }
+  }
+ ]
+}

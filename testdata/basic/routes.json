@@ -1,0 +1,70 @@
+{
+ "items": [
+  {
+   "metadata": {
+    "name": "api",
+    "namespace": "payments"
+   },
+   "spec": {
+    "host": "api.example.com",
+    "tls": {
+     "insecureEdgeTerminationPolicy": "Redirect",
+     "termination": "edge"
+    },
+    "to": {
+     "name": "api-svc"
+    }
+   }
+  },
+  {
+   "metadata": {
+    "name": "portal",
+    "namespace": "apps"
+   },
+   "spec": {
+    "host": "portal.example.com",
+    "tls": {
+     "insecureEdgeTerminationPolicy": "Redirect",
+     "termination": "edge"
+    },
+    "to": {
+     "name": "portal-svc"
+    }
+   }
+  },
+  {
+   "metadata": {
+    "name": "embedded",
+    "namespace": "legacy"
+   },
+   "spec": {
+    "host": "embedded.example.com",
+    "tls": {
+     "certificate": "-----BEGIN CERTIFICATE-----\nMIIBVzCB/qADAgECAggYyYlQwmT1+DAKBggqhkjOPQQDAjAaMRgwFgYDVQQDEw9v\nbGQuZXhhbXBsZS5jb20wHhcNMjYwODA2MTMzNTA3WhcNMjYwODA0MTMzNTA3WjAa\nMRgwFgYDVQQDEw9vbGQuZXhhbXBsZS5jb20wWTATBgcqhkjOPQIBBggqhkjOPQMB\nBwNCAASk/S7vivaxC7BY4Zi6dBTJ1psBCfQfdIgqJc/XafxfiYgrrzD/fDNLGEcl\nPyICq69d2yMqxO37aZaL+nUCK+n2oy4wLDAOBgNVHQ8BAf8EBAMCB4AwGgYDVR0R\nBBMwEYIPb2xkLmV4YW1wbGUuY29tMAoGCCqGSM49BAMCA0gAMEUCIQCAVRHzH7X8\nz++74NGNTm34A5ITKTfjoxkk8vGddR/ipAIgB8Hk4J4KIIE5WQYoXdUPsNzvOPd5\nf3ps7/flT/5pL0I=\n-----END CERTIFICATE-----\n",
+     "insecureEdgeTerminationPolicy": "Redirect",
+     "key": "KEY",
+     "termination": "edge"
+    },
+    "to": {
+     "name": "embedded-svc"
+    }
+   }
+  },
+  {
+   "metadata": {
+    "name": "wild",
+    "namespace": "payments"
+   },
+   "spec": {
+    "host": "shop.example.com",
+    "tls": {
+     "insecureEdgeTerminationPolicy": "Redirect",
+     "termination": "edge"
+    },
+    "to": {
+     "name": "wild-svc"
+    }
+   }
+  }
+ ]
+}
