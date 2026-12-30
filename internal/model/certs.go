@@ -4,25 +4,15 @@ import (
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/pem"
+	"fmt"
 	"strings"
 	"time"
 )
 
-// cnOf extracts the CN value from an RDN subject string like "CN=foo,O=bar".
-func cnOf(subject string) string {
-	for _, part := range strings.Split(subject, ",") {
-		part = strings.TrimSpace(part)
-		if strings.HasPrefix(part, "CN=") {
-			return strings.TrimPrefix(part, "CN=")
-		}
-	}
-	return ""
-}
-
-// matchHost reports whether pattern (a cert SAN) matches host. Supports a single
+// MatchHost reports whether pattern (a cert SAN) matches host. Supports a single
 // leftmost wildcard label, per RFC 6125: "*.example.com" matches "a.example.com"
 // but not "example.com" nor "a.b.example.com".
-func matchHost(pattern, host string) bool {
+func MatchHost(pattern, host string) bool {
 	pattern = strings.ToLower(strings.TrimSuffix(pattern, "."))
 	host = strings.ToLower(strings.TrimSuffix(host, "."))
 	if pattern == host {
@@ -40,7 +30,9 @@ func matchHost(pattern, host string) bool {
 	return prefix != "" && !strings.Contains(prefix, ".")
 }
 
-// ParseCertPEM parses the leaf certificate from a PEM bundle.
+// ParseCertPEM parses the leaf certificate from a PEM bundle. The first
+// certificate must be readable: silently moving on to the next one would report
+// an intermediate CA in place of the broken leaf.
 func ParseCertPEM(pemData []byte, source string) (ParsedCert, error) {
 	var leaf *x509.Certificate
 	rest := pemData
@@ -55,6 +47,9 @@ func ParseCertPEM(pemData []byte, source string) (ParsedCert, error) {
 		}
 		c, err := x509.ParseCertificate(block.Bytes)
 		if err != nil {
+			if leaf == nil {
+				return ParsedCert{}, fmt.Errorf("first certificate is unreadable: %w", err)
+			}
 			continue
 		}
 		// The leaf is the first non-CA cert; fall back to the first cert.
@@ -89,11 +84,10 @@ func fromX509(c *x509.Certificate, source string) ParsedCert {
 
 // ParseTLSSecret decodes tls.crt from a kubernetes.io/tls secret.
 func ParseTLSSecret(s Secret) (ParsedCert, error) {
-	b64, ok := s.Data["tls.crt"]
-	if !ok {
+	if s.Data.TLSCrt == "" {
 		return ParsedCert{}, errNoCert
 	}
-	raw, err := base64.StdEncoding.DecodeString(b64)
+	raw, err := base64.StdEncoding.DecodeString(s.Data.TLSCrt)
 	if err != nil {
 		return ParsedCert{}, err
 	}

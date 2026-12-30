@@ -1,3 +1,4 @@
 /certwatch
 /dist/
 *.test
+/dump/

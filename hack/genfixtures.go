@@ -1,6 +1,6 @@
 //go:build ignore
 
-// Generates certwatch test fixtures with real self-signed certs at controlled
+// Generates certwatch test fixtures with real certificates at controlled
 // expiry offsets, plus Routes/Ingresses/Certificates referencing them.
 package main
 
@@ -19,21 +19,51 @@ import (
 	"time"
 )
 
-func mkCert(cn string, sans []string, notAfter time.Time, selfIssuer bool) string {
-	key, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+// base is the fixed moment all fixtures are relative to. The tests pin
+// State.Now to the same value, so the fixtures never go stale.
+var base = time.Date(2026, 8, 6, 12, 0, 0, 0, time.UTC)
+
+var (
+	serial int64
+	caKey  *ecdsa.PrivateKey
+	caCert *x509.Certificate
+)
+
+func must[T any](v T, err error) T {
+	if err != nil {
+		panic(err)
+	}
+	return v
+}
+
+func initCA() {
+	caKey = must(ecdsa.GenerateKey(elliptic.P256(), rand.Reader))
 	tmpl := &x509.Certificate{
-		SerialNumber: big.NewInt(time.Now().UnixNano()),
+		SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "Internal CA"},
+		NotBefore: base.Add(-24 * time.Hour), NotAfter: base.Add(3650 * 24 * time.Hour),
+		IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign,
+	}
+	der := must(x509.CreateCertificate(rand.Reader, tmpl, tmpl, &caKey.PublicKey, caKey))
+	caCert = must(x509.ParseCertificate(der))
+}
+
+// mkCert issues a certificate from the fixture CA, or a self-signed one.
+func mkCert(cn string, sans []string, notAfter time.Time, selfIssuer bool) string {
+	key := must(ecdsa.GenerateKey(elliptic.P256(), rand.Reader))
+	serial++
+	tmpl := &x509.Certificate{
+		SerialNumber: big.NewInt(serial + 1),
 		Subject:      pkix.Name{CommonName: cn},
-		NotBefore:    time.Now().Add(-24 * time.Hour),
+		NotBefore:    base.Add(-30 * 24 * time.Hour),
 		NotAfter:     notAfter,
 		DNSNames:     sans,
 		KeyUsage:     x509.KeyUsageDigitalSignature,
 	}
-	iss := tmpl
-	if !selfIssuer {
-		tmpl.Issuer = pkix.Name{CommonName: "Internal CA"}
+	parent, signer := caCert, caKey
+	if selfIssuer {
+		parent, signer = tmpl, key
 	}
-	der, _ := x509.CreateCertificate(rand.Reader, tmpl, iss, &key.PublicKey, key)
+	der := must(x509.CreateCertificate(rand.Reader, tmpl, parent, &key.PublicKey, signer))
 	return string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}))
 }
 
@@ -49,13 +79,16 @@ func secret(ns, name, crt string) map[string]any {
 
 func write(path string, items []any) {
 	b, _ := json.MarshalIndent(map[string]any{"items": items}, "", " ")
-	os.WriteFile(path, b, 0644)
+	if err := os.WriteFile(path, append(b, '\n'), 0644); err != nil {
+		panic(err)
+	}
 }
 
 func main() {
 	dir := "testdata/basic"
 	os.MkdirAll(dir, 0755)
-	now := time.Now()
+	initCA()
+	now := base
 
 	// Certs at various expiries.
 	good := mkCert("*.example.com", []string{"*.example.com"}, now.Add(200*24*time.Hour), false)
@@ -83,10 +116,10 @@ func main() {
 		}
 	}
 	write(dir+"/routes.json", []any{
-		route("payments", "api", "api.example.com", "edge", ""),                 // soon-expiring via cert-manager
-		route("apps", "portal", "portal.example.com", "edge", ""),               // host not covered
-		route("legacy", "embedded", "embedded.example.com", "edge", expired),    // embedded + expired
-		route("payments", "wild", "shop.example.com", "edge", ""),               // covered by wildcard
+		route("payments", "api", "api.example.com", "edge", ""),              // soon-expiring via cert-manager
+		route("apps", "portal", "portal.example.com", "edge", ""),            // host not covered
+		route("legacy", "embedded", "embedded.example.com", "edge", expired), // embedded + expired
+		route("payments", "wild", "shop.example.com", "edge", ""),            // covered by wildcard
 	})
 
 	cmCert := func(ns, name, secretName string, dns []string, ready bool) map[string]any {
@@ -96,7 +129,7 @@ func main() {
 		}
 		return map[string]any{
 			"metadata": map[string]any{"namespace": ns, "name": name},
-			"spec":     map[string]any{"secretName": secretName, "dnsNames": dns, "issuerRef": map[string]any{"name": "sava-ca", "kind": "ClusterIssuer"}},
+			"spec":     map[string]any{"secretName": secretName, "dnsNames": dns, "issuerRef": map[string]any{"name": "internal-ca", "kind": "ClusterIssuer"}},
 			"status":   map[string]any{"conditions": []any{cond}},
 		}
 	}

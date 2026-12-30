@@ -75,15 +75,43 @@ certwatch scan --from ./dump       # offline, from kubectl -o json dumps
 certwatch scan --fail-on warning   # non-zero exit for CI gates
 ```
 
-Collect an offline dump like this:
+Collect an offline dump like this (needs `jq`):
 
 ```sh
-mkdir dump
-for r in routes ingresses secrets certificates; do
-  oc get $r --all-namespaces -o json > dump/$r.json
-done
+(
+  set -euo pipefail
+  umask 077
+  mkdir dump
+  # Routes: OpenShift only. Leave this line out on plain Kubernetes.
+  oc get routes.route.openshift.io -A -o json |
+    jq 'del(.items[].metadata.annotations, .items[].metadata.managedFields, .items[].spec.tls.key)' > dump/routes.json
+  # Certificates: leave this line out if cert-manager is not installed.
+  oc get certificates.cert-manager.io -A -o json > dump/certificates.json
+  oc get ingresses -A -o json > dump/ingresses.json
+  oc get secrets -A --field-selector type=kubernetes.io/tls -o json |
+    jq '{items: [.items[] | {metadata: {name: .metadata.name, namespace: .metadata.namespace},
+         type, data: {"tls.crt": .data["tls.crt"]}}]}' > dump/secrets.json
+)
 certwatch scan --from ./dump
 ```
+
+The filters matter: `oc get secrets -o json` on its own writes every password and
+private key in the cluster to disk. With them the dump holds public certificates
+only. It still describes your cluster, so delete it when you are done.
+
+### Exit codes
+
+| Code | Meaning |
+|---|---|
+| 0 | Everything was checked, and `--fail-on` was not reached |
+| 1 | A finding at or above the `--fail-on` severity exists |
+| 2 | Bad command line, for example an unknown severity or rule |
+| 3 | The scan failed, or something could not be checked |
+
+A scan that could not read something never says it is clean. It lists what was
+**not checked** (in JSON: `"complete": false` and `"not_checked"`) and exits with 3.
+If a gap is expected, such as a host that is not reachable from where you run it,
+add `--allow-incomplete`.
 
 ### Thresholds
 
@@ -97,10 +125,11 @@ approaching expiry becomes a warning or a critical.
 | `secret-cert-expiry` | A TLS Secret's certificate is expiring or already expired |
 | `edge-cert-expiry` | The certificate served at the public edge is expiring |
 | `edge-cluster-mismatch` | The edge serves a different cert than the cluster holds for that host |
-| `host-not-covered` | A Route/Ingress host is not in its certificate's SANs |
-| `embedded-route-cert` | A Route carries an inline cert (an unmanaged expiry risk) |
+| `host-not-covered` | A Route/Ingress host is not in the SANs of its certificate, or of the one served at the edge |
+| `embedded-route-cert` | A Route carries an inline cert (an unmanaged expiry risk), critical once it expires or cannot be read |
 | `certmanager-not-ready` | A cert-manager Certificate is not in a Ready state |
 | `self-signed-at-edge` | The public edge is serving a self-signed certificate |
+| `unreadable-tls-secret` | A TLS Secret holds no certificate that can be parsed |
 | `orphaned-tls-secret` | A TLS Secret nothing references (informational) |
 
 Run `certwatch rules` to list them.
