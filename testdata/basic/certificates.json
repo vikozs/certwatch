@@ -11,7 +11,7 @@
     ],
     "issuerRef": {
      "kind": "ClusterIssuer",
-     "name": "sava-ca"
+     "name": "internal-ca"
     },
     "secretName": "api-tls"
    },
@@ -37,7 +37,7 @@
     ],
     "issuerRef": {
      "kind": "ClusterIssuer",
-     "name": "sava-ca"
+     "name": "internal-ca"
     },
     "secretName": "mismatch-tls"
    },
@@ -63,7 +63,7 @@
     ],
     "issuerRef": {
      "kind": "ClusterIssuer",
-     "name": "sava-ca"
+     "name": "internal-ca"
     },
     "secretName": "does-not-exist"
    },

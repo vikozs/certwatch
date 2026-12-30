@@ -2,10 +2,14 @@ package rules
 
 import (
 	"testing"
+	"time"
 
 	"github.com/vikozs/certwatch/internal/collect"
 	"github.com/vikozs/certwatch/internal/model"
 )
+
+// fixtureTime matches "base" in hack/genfixtures.go.
+var fixtureTime = time.Date(2026, 8, 6, 12, 0, 0, 0, time.UTC)
 
 func load(t *testing.T) model.State {
 	t.Helper()
@@ -13,6 +17,7 @@ func load(t *testing.T) model.State {
 	if err != nil {
 		t.Fatalf("collect: %v", err)
 	}
+	st.Now = fixtureTime
 	return st
 }
 

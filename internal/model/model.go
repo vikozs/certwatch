@@ -36,9 +36,11 @@ type Route struct {
 			Termination                   string `json:"termination"` // edge|reencrypt|passthrough
 			InsecureEdgeTerminationPolicy string `json:"insecureEdgeTerminationPolicy,omitempty"`
 			Certificate                   string `json:"certificate,omitempty"`
-			Key                           string `json:"key,omitempty"`
 			CACertificate                 string `json:"caCertificate,omitempty"`
-			DestinationCACertificate      string `json:"destinationCACertificate,omitempty"`
+			ExternalCertificate           *struct {
+				Name string `json:"name"`
+			} `json:"externalCertificate,omitempty"`
+			DestinationCACertificate string `json:"destinationCACertificate,omitempty"`
 		} `json:"tls,omitempty"`
 	} `json:"spec"`
 	Status struct {
@@ -60,6 +62,15 @@ func (r Route) HasEmbeddedCert() bool {
 	return r.Spec.TLS != nil && r.Spec.TLS.Certificate != ""
 }
 
+// ExternalCertSecret returns the name of the Secret (in the Route's own
+// namespace) the router loads this Route's certificate from, or "".
+func (r Route) ExternalCertSecret() string {
+	if r.Spec.TLS == nil || r.Spec.TLS.ExternalCertificate == nil {
+		return ""
+	}
+	return r.Spec.TLS.ExternalCertificate.Name
+}
+
 // Kubernetes Ingress (subset).
 type Ingress struct {
 	Metadata ObjectMeta `json:"metadata"`
@@ -74,31 +85,56 @@ type Ingress struct {
 	} `json:"spec"`
 }
 
-// Kubernetes TLS Secret.
+// TLSHosts returns the hosts covered by spec.tls[i]. An entry with no hosts
+// applies to every host named in the rules.
+func (ing Ingress) TLSHosts(i int) []string {
+	src := ing.Spec.TLS[i].Hosts
+	if len(src) == 0 {
+		for _, r := range ing.Spec.Rules {
+			src = append(src, r.Host)
+		}
+	}
+	var out []string
+	seen := map[string]bool{}
+	for _, h := range src {
+		if h != "" && !seen[h] {
+			seen[h] = true
+			out = append(out, h)
+		}
+	}
+	return out
+}
+
+// Kubernetes TLS Secret. Only the certificate is decoded: the private key is
+// deliberately not a field, so it never stays in memory after parsing.
 type Secret struct {
-	Metadata ObjectMeta        `json:"metadata"`
-	Type     string            `json:"type"`
-	Data     map[string]string `json:"data,omitempty"` // base64 (tls.crt, tls.key)
+	Metadata ObjectMeta `json:"metadata"`
+	Type     string     `json:"type"`
+	Data     SecretData `json:"data,omitempty"`
+}
+
+type SecretData struct {
+	TLSCrt string `json:"tls.crt,omitempty"` // base64 PEM
 }
 
 // cert-manager Certificate (subset). Read as unstructured; fields optional.
 type CMCertificate struct {
 	Metadata ObjectMeta `json:"metadata"`
 	Spec     struct {
-		SecretName  string   `json:"secretName"`
-		DNSNames    []string `json:"dnsNames,omitempty"`
-		CommonName  string   `json:"commonName,omitempty"`
-		IssuerRef   struct {
+		SecretName string   `json:"secretName"`
+		DNSNames   []string `json:"dnsNames,omitempty"`
+		CommonName string   `json:"commonName,omitempty"`
+		IssuerRef  struct {
 			Name string `json:"name"`
 			Kind string `json:"kind"`
 		} `json:"issuerRef"`
 		RenewBefore string `json:"renewBefore,omitempty"`
 	} `json:"spec"`
 	Status struct {
-		NotAfter   *time.Time `json:"notAfter,omitempty"`
-		NotBefore  *time.Time `json:"notBefore,omitempty"`
+		NotAfter    *time.Time `json:"notAfter,omitempty"`
+		NotBefore   *time.Time `json:"notBefore,omitempty"`
 		RenewalTime *time.Time `json:"renewalTime,omitempty"`
-		Conditions []struct {
+		Conditions  []struct {
 			Type    string `json:"type"`
 			Status  string `json:"status"`
 			Reason  string `json:"reason"`
@@ -112,33 +148,41 @@ type CMCertificate struct {
 // ParsedCert is a certificate certwatch has decoded and wants to reason about,
 // whatever its source (a Secret, an embedded Route cert, or the live edge).
 type ParsedCert struct {
-	Source    string // "secret/ns/name", "route/ns/name#embedded", "edge:host:443"
-	Subject   string
-	Issuer    string
-	DNSNames  []string
-	NotBefore time.Time
-	NotAfter  time.Time
-	IsCA      bool
+	Source     string // "secret/ns/name", "route/ns/name#embedded", "edge:host:443"
+	Subject    string
+	Issuer     string
+	DNSNames   []string
+	NotBefore  time.Time
+	NotAfter   time.Time
+	IsCA       bool
 	SelfSigned bool
-	Raw       *x509.Certificate
+	Raw        *x509.Certificate
 }
 
+// DaysLeft is the number of whole days until expiry, or minus the whole days
+// since it. A certificate that expired an hour ago reports -1, never 0.
 func (c ParsedCert) DaysLeft(now time.Time) int {
-	return int(c.NotAfter.Sub(now).Hours() / 24)
+	d := int(c.NotAfter.Sub(now).Hours() / 24)
+	if d == 0 && c.Expired(now) {
+		return -1
+	}
+	return d
 }
 
-func (c ParsedCert) Expired(now time.Time) bool  { return now.After(c.NotAfter) }
+// Same reports whether both are the very same certificate. A reissue with a new
+// key but identical subject and dates is a different certificate.
+func (c ParsedCert) Same(o ParsedCert) bool {
+	return c.Raw != nil && o.Raw != nil && c.Raw.Equal(o.Raw)
+}
+
+func (c ParsedCert) Expired(now time.Time) bool     { return now.After(c.NotAfter) }
 func (c ParsedCert) NotYetValid(now time.Time) bool { return now.Before(c.NotBefore) }
 
-// CoversHost reports whether the cert's SANs (or CN fallback) match host,
-// honouring a single leading wildcard label.
+// CoversHost reports whether the cert's SANs match host, honouring a single
+// leading wildcard label. The CN is not considered: clients ignore it.
 func (c ParsedCert) CoversHost(host string) bool {
-	names := c.DNSNames
-	if len(names) == 0 && c.Subject != "" {
-		names = []string{cnOf(c.Subject)}
-	}
-	for _, n := range names {
-		if matchHost(n, host) {
+	for _, n := range c.DNSNames {
+		if MatchHost(n, host) {
 			return true
 		}
 	}
@@ -159,6 +203,11 @@ type State struct {
 	EdgeCerts map[string]ParsedCert
 	// EdgeErrors maps host -> why the edge probe failed.
 	EdgeErrors map[string]string
+	// InvalidSecrets maps "ns/name" -> why that TLS secret could not be parsed.
+	InvalidSecrets map[string]string
+	// Incomplete lists everything that should have been checked but was not. A
+	// scan with entries here must never be presented as clean.
+	Incomplete []string
 }
 
 func (s State) Secret(ns, name string) (Secret, bool) {
